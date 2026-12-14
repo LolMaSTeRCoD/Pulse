@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Security.Principal;
 using MiniMonitor;
 
 internal static class SensorTests
@@ -96,12 +98,54 @@ internal static class SensorTests
         }
     }
 
+    private static void CpuService()
+    {
+        int tick = int.MaxValue - 2;
+        var expected = new CoreData { Hottest = 63.25, Kind = CpuProbe.Package, TjMax = 93 };
+        long data = CpuChannel.Encode(expected, tick);
+        CoreData result;
+        Check(CpuChannel.Decode(data, unchecked(tick + 15), out result) == CpuProbe.Package &&
+              result.Hottest == 63.25 && result.TjMax == 93, "CPU sample across signed tick rollover");
+        Check(CpuChannel.Decode(data, unchecked(tick + CpuChannel.StaleMs + 1), out result) == CpuChannel.Stale
+              && result == null, "Never show a stale CPU sample");
+        Check(CpuChannel.Decode(0, tick, out result) == CpuChannel.Waiting && result == null, "Service warming up");
+        Check(CpuChannel.Decode(data | 0xffff, tick, out result) == CpuProbe.ReadError, "Reject corrupt temperature");
+        string name = @"Local\Pulse.Test." + Guid.NewGuid().ToString("N");
+        using (var current = WindowsIdentity.GetCurrent())
+        {
+            using (var sensor = new CpuPublisher(name, current.User))
+            {
+                sensor.Publish(expected);
+                Check(CpuChannel.Decode(CpuChannel.Read(name), Environment.TickCount, out result) == CpuProbe.Package
+                      && result.Hottest == 63.25, "Read a published CPU snapshot");
+                int now = Environment.TickCount;
+                Check(sensor.HasClients(now) && sensor.HasClients(unchecked(now + CpuChannel.IdleMs - 1))
+                      && !sensor.HasClients(unchecked(now + CpuChannel.IdleMs)), "Stop sampling after last client leaves");
+                foreach (int code in new[] { CpuProbe.DriverUnavailable, CpuProbe.NoSensor, CpuProbe.ReadError })
+                {
+                    sensor.Fail(code);
+                    Check(CpuChannel.Decode(CpuChannel.Read(name), now, out result) == code && result == null,
+                          "Forward driver status " + code);
+                }
+            }
+            Check(CpuChannel.Read(name) == 0, "Release CPU channel on exit");
+            using (var again = new CpuPublisher(name, current.User))
+                Check(CpuChannel.Read(name) == 0, "Service restart cannot reuse old temperature");
+        }
+        string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "components", "Pulse-CPU-Setup.exe");
+        using (var file = File.OpenRead(path))
+            Check(CpuConnection.ValidSetup(file), "Bundled CPU installer matches pinned digest");
+        using (var changed = new MemoryStream(new byte[] { 1, 2, 3 }))
+            Check(!CpuConnection.ValidSetup(changed), "Reject replacement before elevation");
+    }
+
     public static int Main()
     {
         CoreTempStartup();
         TemperatureSelection();
         DelayedSamples();
         MiniView();
+        CpuService();
         return 0;
     }
 }

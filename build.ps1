@@ -1,6 +1,7 @@
-param([switch]$Test)
+param([switch]$Test, [string]$CompilerPath)
 
 $ErrorActionPreference = "Stop"
+$CompilerPath = & (Join-Path $PSScriptRoot 'inno.ps1') $CompilerPath
 & (Join-Path $PSScriptRoot 'dependencies.ps1')
 Add-Type -AssemblyName System.Drawing
 $destination = Join-Path $PSScriptRoot "bin"
@@ -55,11 +56,30 @@ $sources = (Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs').FullN
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $deps = Join-Path $destination 'deps'
 $options = @('/nologo', '/codepage:65001', '/platform:x64', '/optimize+', '/warnaserror+',
-    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Xml.Linq.dll', '/r:System.Management.dll')
-$options += foreach ($library in (Get-ChildItem -LiteralPath $deps -File -Filter '*.dll')) {
+    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Xml.Linq.dll', '/r:System.Management.dll', '/r:System.ServiceProcess.dll')
+$driver = foreach ($library in (Get-ChildItem -LiteralPath $deps -File -Filter '*.dll')) {
     "/r:$($library.FullName)"
     "/resource:$($library.FullName),$($library.Name)"
 }
+# The protected service owns the hardware libraries. Pulse itself has none.
+$service = Join-Path $destination 'PulseCpu.exe'
+$reader = @('service\PulseCpu.cs','CpuProbe.cs','CpuChannel.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+& $compiler /nologo /codepage:65001 /platform:x64 /optimize+ /warnaserror+ /r:System.ServiceProcess.dll /target:winexe "/out:$service" "/win32icon:$icon" $driver $reader
+if ($LASTEXITCODE -ne 0) { throw 'CPU service build failed' }
+$components = Join-Path $destination 'components'
+New-Item -ItemType Directory -Force -Path $components | Out-Null
+$setup = Join-Path $components 'Pulse-CPU-Setup.exe'
+if (Get-ChildItem -LiteralPath $components -Force | Where-Object FullName -ne $setup) {
+    throw 'Unexpected files in bin\components. Build in a clean output directory.'
+}
+& $CompilerPath /Q "/O$components" (Join-Path $PSScriptRoot 'CpuService.iss')
+if ($LASTEXITCODE -ne 0) { throw 'CPU component packaging failed' }
+$hash = Join-Path $destination 'Pulse.Setup.sha256'
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    [IO.File]::WriteAllBytes($hash, $sha.ComputeHash([IO.File]::ReadAllBytes($setup)))
+} finally { $sha.Dispose() }
+$options += "/resource:$hash,Pulse.Setup.sha256"
 if ($Test) {
     $checks = Join-Path $destination 'SensorTests.exe'
     & $compiler $options /target:exe /main:SensorTests "/out:$checks" $sources (Join-Path $PSScriptRoot 'tests\SensorTests.cs')
@@ -71,5 +91,5 @@ if ($Test) {
 if ($LASTEXITCODE -ne 0) { throw 'Pulse build failed' }
 $version = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
 $zip = Join-Path $destination "Pulse-$version-win-x64.zip"
-Compress-Archive -LiteralPath $exe,(Join-Path $deps 'THIRD-PARTY-NOTICES.txt') -DestinationPath $zip -Force
+Compress-Archive -LiteralPath $exe,$components,(Join-Path $deps 'THIRD-PARTY-NOTICES.txt') -DestinationPath $zip -Force
 Get-Item -LiteralPath $exe,$zip | Select-Object FullName,Length

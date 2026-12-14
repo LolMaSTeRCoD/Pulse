@@ -6,27 +6,6 @@ using System.Text;
 
 namespace MiniMonitor
 {
-    internal sealed class CoreData
-    {
-        internal double? Hottest;
-        internal int? TjMax;
-        internal string Model;
-        internal int Kind = CpuProbe.Core;
-        internal string Label
-        {
-            get
-            {
-                switch (Kind)
-                {
-                    case CpuProbe.Die: return "Температура кристалла";
-                    case CpuProbe.Package: return "Температура CPU Package";
-                    case CpuProbe.Control: return "Управляющая температура Tctl";
-                    default: return "Самое горячее ядро";
-                }
-            }
-        }
-    }
-
     internal static class CoreTemp
     {
         // Core Temp SDK, the legacy CORE_TEMP_SHARED_DATA layout.

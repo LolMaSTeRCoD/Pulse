@@ -44,6 +44,8 @@ namespace MiniMonitor
             return row;
         }
 
+        internal bool SetupTipShown { get; set; }
+
         internal static Preferences Load()
         {
             var result = Defaults();
@@ -54,6 +56,7 @@ namespace MiniMonitor
                 int? x = (int?)root.Attribute("x"), y = (int?)root.Attribute("y");
                 if (x.HasValue && y.HasValue) result.Position = new Point(x.Value, y.Value);
                 result.Mini = (bool?)root.Attribute("mini") ?? false;
+                result.SetupTipShown = (bool?)root.Attribute("cpuSetupTip") ?? false;
                 int? mx = (int?)root.Attribute("miniX"), my = (int?)root.Attribute("miniY");
                 if (mx.HasValue && my.HasValue) result.MiniPosition = new Point(mx.Value, my.Value);
                 MiniAnchor anchor;
@@ -91,6 +94,7 @@ namespace MiniMonitor
         {
             var root = new XElement("monitor", new XAttribute("auto", CpuAuto), new XAttribute("backgroundOpacity", OpacityPercent));
             root.SetAttributeValue("mini", Mini);
+            root.SetAttributeValue("cpuSetupTip", SetupTipShown);
             root.SetAttributeValue("miniAnchor", Anchor);
             if (MiniPosition.HasValue)
             {

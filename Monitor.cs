@@ -9,21 +9,16 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pulse")]
 [assembly: AssemblyProduct("Pulse")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace MiniMonitor
 {
     internal static class Program
     {
         [STAThread]
-        private static void Main(string[] args)
+        private static void Main()
         {
-            if (args.Length > 0 && args[0] == "--cpu-reader")
-            {
-                Environment.ExitCode = CpuProbe.Run(args);
-                return;
-            }
             bool first;
             using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\MiniMonitor.Show.v1", out first))
             {
@@ -88,7 +83,15 @@ namespace MiniMonitor
                 RefreshFrame();
                 if (manualConnect)
                     MessageBox.Show(this, error, "Pulse · Подключение CPU", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                else tray.ShowBalloonTip(4500, "Pulse · Датчик CPU", error, ToolTipIcon.Info);
+                else if (!cpu.NeedsSetup || !prefs.SetupTipShown)
+                {
+                    tray.ShowBalloonTip(4500, "Pulse · Датчик CPU", error, ToolTipIcon.Info);
+                    if (cpu.NeedsSetup)
+                    {
+                        prefs.SetupTipShown = true;
+                        prefs.Save();
+                    }
+                }
                 manualConnect = false;
             }));
             Text = "Пульс • Температуры и память";
@@ -257,7 +260,7 @@ namespace MiniMonitor
             {
                 Reveal();
                 manualConnect = true;
-                cpu.Connect();
+                cpu.Connect(cpu.NeedsSetup);
                 board.Connecting = cpu.Pending;
                 RefreshFrame();
             });
@@ -278,7 +281,11 @@ namespace MiniMonitor
                 configure.Enabled = !args.Cancel;
                 connect.Visible = !board.HasCpu;
                 connect.Enabled = !cpu.Pending;
-                connect.Text = cpu.Pending ? "Подключение CPU…" : "Подключить CPU";
+                connect.Text = cpu.Pending ? "Подключение CPU…" :
+                    cpu.NeedsSetup ? "Подключить CPU (один раз)…" : "Подключить CPU";
+                connect.ToolTipText = cpu.NeedsSetup
+                    ? "Установить службу Pulse CPU для этого компьютера. Windows запросит подтверждение администратора."
+                    : "Повторить опрос датчика процессора";
                 transparent.Checked = passThrough;
                 transparent.Enabled = Visible;
                 toggle.Text = Visible ? "Скрыть табло" : "Показать табло";

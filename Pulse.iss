@@ -44,6 +44,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "bin\Pulse.exe"; DestDir: "{app}"
+Source: "bin\components\Pulse-CPU-Setup.exe"; DestDir: "{app}\components"; Flags: ignoreversion
 Source: "bin\deps\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
