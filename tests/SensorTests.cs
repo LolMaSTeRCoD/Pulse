@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO.MemoryMappedFiles;
 using MiniMonitor;
 
@@ -70,11 +71,37 @@ internal static class SensorTests
         }
     }
 
+    private static void MiniView()
+    {
+        var prefs = Preferences.Defaults();
+        using (var panel = new Dashboard(prefs))
+        {
+            panel.Update(new Readings { Cpu = new CoreData { Hottest = 103 }, Gpu = 95, Ram = 100 }, 0);
+            var fullSize = panel.PanelSize;
+            var before = panel.TrayText();
+            Check(panel.SensorAt(new Point(60, 69)) == 1, "Full view uses vertical sensor rows");
+            prefs.Mini = true;
+            Check(panel.PanelSize.Height == 32 && panel.PanelSize.Height < fullSize.Height, "Single-line view");
+            for (int i = 0; i < 3; i++)
+                Check(panel.SensorAt(new Point(Dashboard.CellWidth * i + 35, 16)) == i, "Mini sensor " + i);
+            Check(panel.SensorAt(new Point(Dashboard.Expand.Left, 16)) == -1, "Expand button excludes sensor tips");
+            using (var image = new Bitmap(panel.PanelSize.Width, panel.PanelSize.Height))
+            using (var g = Graphics.FromImage(image))
+            {
+                panel.Draw(g, 1, false, false);
+                Check(image.GetPixel(6, 16).R > image.GetPixel(6, 16).B, "Mini alert tint");
+            }
+            prefs.Mini = false;
+            Check(panel.PanelSize == fullSize && before == panel.TrayText(), "Expand retains readings");
+        }
+    }
+
     public static int Main()
     {
         CoreTempStartup();
         TemperatureSelection();
         DelayedSamples();
+        MiniView();
         return 0;
     }
 }

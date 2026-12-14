@@ -38,13 +38,17 @@ namespace MiniMonitor
     {
         internal const int Width = 236, Height = 116;
         internal const int Header = 25, RowHeight = 29;
-        internal static readonly Rectangle Menu = new Rectangle(Width - 42, 0, 42, Header);
+        internal const int CellWidth = 84, MiniHeight = 32, MiniWidth = 3 * CellWidth + 32;
+        internal static readonly Rectangle Menu = new Rectangle(Width - 34, 0, 34, Header);
+        internal static readonly Rectangle Toggle = new Rectangle(Width - 62, 0, 28, Header);
+        internal static readonly Rectangle Expand = new Rectangle(3 * CellWidth, 0, 32, MiniHeight);
         private readonly Preferences prefs;
         private readonly History[] series = { new History(), new History(), new History() };
         private readonly string[] labels = { "CPU", "GPU", "ОЗУ" };
         private readonly Font small = new Font("Segoe UI", 11.5f, GraphicsUnit.Pixel);
         private readonly Font label = new Font("Segoe UI Semibold", 13f, GraphicsUnit.Pixel);
         private readonly Font number = new Font("Segoe UI Semibold", 16.5f, GraphicsUnit.Pixel);
+        private readonly Font compact = new Font("Segoe UI Semibold", 15f, GraphicsUnit.Pixel);
         private readonly Font mean = new Font("Segoe UI", 13f, GraphicsUnit.Pixel);
         private static readonly Color Soft = Color.FromArgb(201, 215, 230);
         private static readonly Color Divider = Color.FromArgb(45, 58, 72);
@@ -63,6 +67,19 @@ namespace MiniMonitor
         internal bool HasCpu { get { return series[0].Current.HasValue; } }
 
         internal Dashboard(Preferences options) { prefs = options; }
+
+        internal Size PanelSize
+        {
+            get { return prefs.Mini ? new Size(MiniWidth, MiniHeight) : new Size(Width, Height); }
+        }
+
+        internal int SensorAt(Point point)
+        {
+            if (!new Rectangle(Point.Empty, PanelSize).Contains(point)) return -1;
+            if (prefs.Mini) return Expand.Contains(point) ? -1 : point.X / CellWidth;
+            if (point.Y < Header || point.Y >= Header + RowHeight * 3) return -1;
+            return (point.Y - Header) / RowHeight;
+        }
 
         internal void SetHardware(HardwareInfo detected)
         {
@@ -171,7 +188,7 @@ namespace MiniMonitor
                 g.DrawString(text, font, brush, x, y, format);
         }
 
-        internal void Draw(Graphics g, float scale, bool hover)
+        internal void Draw(Graphics g, float scale, bool hoverMenu, bool hoverToggle)
         {
             g.Clear(Color.Transparent);
             g.ScaleTransform(scale, scale);
@@ -179,11 +196,70 @@ namespace MiniMonitor
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             using (var background = new SolidBrush(Color.FromArgb(prefs.OpacityPercent * 255 / 100, 13, 20, 29)))
             using (var edge = new Pen(Color.FromArgb(140, 79, 96, 115)))
-            using (var frame = Outline(new RectangleF(.5f, .5f, Width - 1, Height - 1), 10))
+            using (var frame = Outline(new RectangleF(.5f, .5f, PanelSize.Width - 1, PanelSize.Height - 1), 10))
             {
                 g.FillPath(background, frame);
                 g.DrawPath(edge, frame);
             }
+            DrawToggle(g, hoverToggle);
+            if (prefs.Mini) DrawMini(g);
+            else DrawFull(g, hoverMenu);
+            g.ResetTransform();
+        }
+
+        private void DrawToggle(Graphics g, bool hover)
+        {
+            Rectangle button = prefs.Mini ? Expand : Toggle;
+            int x = button.Left + button.Width / 2;
+            int y = button.Height / 2;
+            int dy = prefs.Mini ? 2 : -2;
+            if (hover)
+            {
+                using (var fill = new SolidBrush(Color.FromArgb(48, Color.White)))
+                using (var path = Outline(new Rectangle(x - 11, y - 9, 22, 18), 5))
+                    g.FillPath(fill, path);
+            }
+            using (var pen = new Pen(hover ? Color.White : Soft, 1.7f) { LineJoin = LineJoin.Round })
+                g.DrawLines(pen, new[] { new Point(x - 5, y - dy), new Point(x, y + dy), new Point(x + 5, y - dy) });
+        }
+
+        private int ColorIndex(int row)
+        {
+            double? value = series[row].Current;
+            if (value.HasValue) value = Math.Round(value.Value, MidpointRounding.AwayFromZero);
+            return prefs.ColorIndex(row, value, Limit);
+        }
+
+        private string CurrentValue(int row)
+        {
+            return row == 0 && Connecting && !HasCpu ? "…" : Value(row, series[row].Current);
+        }
+
+        private void DrawMini(Graphics g)
+        {
+            const int y = MiniHeight / 2;
+            using (var divider = new Pen(Color.FromArgb(95, 145, 162, 184)))
+            {
+                for (int row = 0; row < 3; row++)
+                {
+                    int x = row * CellWidth;
+                    int index = ColorIndex(row);
+                    Color tint = series[row].Current.HasValue ? prefs.Colors[index] : Soft;
+                    if (index > 2)
+                    {
+                        using (var fill = new SolidBrush(Color.FromArgb(44, tint)))
+                        using (var path = Outline(new Rectangle(x + 3, 4, CellWidth - 6, MiniHeight - 8), 6))
+                            g.FillPath(fill, path);
+                    }
+                    Text(g, labels[row], small, Soft, x + 21, y, StringAlignment.Center);
+                    Text(g, CurrentValue(row), compact, tint, x + 56, y, StringAlignment.Center);
+                    g.DrawLine(divider, x + CellWidth, 8, x + CellWidth, MiniHeight - 8);
+                }
+            }
+        }
+
+        private void DrawFull(Graphics g, bool hover)
+        {
             using (var brush = new SolidBrush(Color.FromArgb(119, 139, 161)))
             {
                 for (int i = 0; i < 5; i++)
@@ -194,16 +270,14 @@ namespace MiniMonitor
             Text(g, "Ср. " + History.Seconds + " с", small, Soft, 143, 13, StringAlignment.Center);
             using (var brush = new SolidBrush(hover ? Color.White : Soft))
                 for (int i = 0; i < 3; i++)
-                    g.FillEllipse(brush, Width - 33 + i * 6, 11, 3.4f, 3.4f);
+                    g.FillEllipse(brush, Width - 25 + i * 6, 11, 3.4f, 3.4f);
             using (var divider = new Pen(Divider))
                 g.DrawLine(divider, 10, Header - 1, Width - 10, Header - 1);
             for (int row = 0; row < 3; row++)
             {
                 int y = Header + 15 + row * RowHeight;
                 History history = series[row];
-                double? displayed = history.Current.HasValue
-                    ? (double?)Math.Round(history.Current.Value, MidpointRounding.AwayFromZero) : null;
-                int index = prefs.ColorIndex(row, displayed, Limit);
+                int index = ColorIndex(row);
                 Color tint = prefs.Colors[index];
                 if (index > 2)
                 {
@@ -215,12 +289,10 @@ namespace MiniMonitor
                 Icon(g, row, y, history.Current.HasValue ? tint : Soft);
                 g.TranslateTransform(5, 0);
                 Text(g, labels[row], label, Color.FromArgb(240, 245, 250), 30, y, StringAlignment.Near);
-                string display = row == 0 && Connecting && !HasCpu ? "…" : Value(row, history.Current);
-                Text(g, display, number, history.Current.HasValue ? tint : Soft, 89, y, StringAlignment.Center);
+                Text(g, CurrentValue(row), number, history.Current.HasValue ? tint : Soft, 89, y, StringAlignment.Center);
                 Text(g, Value(row, history.Average), mean, Soft, 143, y, StringAlignment.Center);
                 Chart(g, history, y, tint);
             }
-            g.ResetTransform();
         }
 
         private static void Icon(Graphics g, int row, int y, Color tint)
@@ -295,6 +367,7 @@ namespace MiniMonitor
             small.Dispose();
             label.Dispose();
             number.Dispose();
+            compact.Dispose();
             mean.Dispose();
         }
     }

@@ -38,7 +38,7 @@ namespace MiniMonitor
             }
         }
 
-        internal void ShowFor(Form panel, int row, float scale, string content, Color accent)
+        internal void ShowFor(Form panel, int row, float scale, string content, Color accent, bool mini)
         {
             var parts = content.Split(new[] { '\n' }, 2);
             int pad = (int)Math.Round(12 * scale);
@@ -54,7 +54,14 @@ namespace MiniMonitor
             int x = panel.Right + gap;
             if (x + Width > screen.Right) x = panel.Left - gap - Width;
             int y = panel.Top + (int)((Dashboard.Header + (row + .5) * Dashboard.RowHeight) * scale) - Height / 2;
-            Location = new Point(Math.Max(screen.Left, x), Math.Max(screen.Top, Math.Min(y, screen.Bottom - Height)));
+            if (mini)
+            {
+                x = panel.Left + (int)((row + .5) * Dashboard.CellWidth * scale) - Width / 2;
+                y = panel.Bottom + gap;
+                if (y + Height > screen.Bottom) y = panel.Top - gap - Height;
+            }
+            Location = new Point(Math.Max(screen.Left, Math.Min(x, screen.Right - Width)),
+                                 Math.Max(screen.Top, Math.Min(y, screen.Bottom - Height)));
             if (!Visible) Show(panel);
         }
 

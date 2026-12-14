@@ -6,6 +6,8 @@ using System.Xml.Linq;
 
 namespace MiniMonitor
 {
+    internal enum MiniAnchor { Right, Left, Free }
+
     internal sealed class Preferences
     {
         internal bool CpuAuto = true;
@@ -18,6 +20,9 @@ namespace MiniMonitor
         internal const int MinOpacity = 30;
         internal int OpacityPercent = 72;
         internal Point? Position;
+        internal bool Mini;
+        internal Point? MiniPosition;
+        internal MiniAnchor Anchor = MiniAnchor.Right;
 
         private static readonly string Folder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MiniMonitor");
@@ -48,6 +53,12 @@ namespace MiniMonitor
                 var root = XElement.Load(FileName);
                 int? x = (int?)root.Attribute("x"), y = (int?)root.Attribute("y");
                 if (x.HasValue && y.HasValue) result.Position = new Point(x.Value, y.Value);
+                result.Mini = (bool?)root.Attribute("mini") ?? false;
+                int? mx = (int?)root.Attribute("miniX"), my = (int?)root.Attribute("miniY");
+                if (mx.HasValue && my.HasValue) result.MiniPosition = new Point(mx.Value, my.Value);
+                MiniAnchor anchor;
+                if (Enum.TryParse((string)root.Attribute("miniAnchor"), out anchor) && Enum.IsDefined(typeof(MiniAnchor), anchor))
+                    result.Anchor = anchor;
                 result.CpuAuto = (bool?)root.Attribute("auto") ?? true;
                 // The previous version stored 96 even when only the position changed.
                 int? opacity = (int?)root.Attribute("backgroundOpacity");
@@ -79,6 +90,13 @@ namespace MiniMonitor
         internal bool Save()
         {
             var root = new XElement("monitor", new XAttribute("auto", CpuAuto), new XAttribute("backgroundOpacity", OpacityPercent));
+            root.SetAttributeValue("mini", Mini);
+            root.SetAttributeValue("miniAnchor", Anchor);
+            if (MiniPosition.HasValue)
+            {
+                root.SetAttributeValue("miniX", MiniPosition.Value.X);
+                root.SetAttributeValue("miniY", MiniPosition.Value.Y);
+            }
             if (Position.HasValue)
             {
                 root.SetAttributeValue("x", Position.Value.X);

@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pulse")]
 [assembly: AssemblyProduct("Pulse")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace MiniMonitor
 {
@@ -46,7 +46,7 @@ namespace MiniMonitor
         private const int MouseActivate = 0x21, DisplayChange = 0x7e;
         private readonly Preferences prefs = Preferences.Load();
         private readonly Dashboard board;
-        private readonly Bitmap frame;
+        private Bitmap frame;
         private bool perPixel = true;
         private readonly EventWaitHandle wake;
         private readonly NotifyIcon tray;
@@ -60,11 +60,11 @@ namespace MiniMonitor
         private Thread sampler;
         private IntPtr foreground;
         private readonly float scale;
-        private bool hovering, passThrough, dragging, manualConnect;
+        private bool hoverMenu, hoverToggle, pressedToggle, passThrough, dragging, manualConnect;
         private volatile bool closing;
         private double lastReading;
         private int hintRow = -2;
-        private Point offset;
+        private Point offset, dragStart;
         private SettingsDialog settings;
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
@@ -99,10 +99,7 @@ namespace MiniMonitor
             ShowInTaskbar = false;
             BackColor = Color.FromArgb(17, 24, 33);
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-            ClientSize = new Size((int)Math.Round(Dashboard.Width * scale), (int)Math.Round(Dashboard.Height * scale));
-            frame = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = Clamp(prefs.Position ?? new Point(area.Right - Width - 20, area.Top + 56));
+            ApplyLayout();
 
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             tray = new NotifyIcon { Icon = Icon, Text = "Пульс", ContextMenuStrip = menu, Visible = true };
@@ -157,14 +154,59 @@ namespace MiniMonitor
                 return;
             }
             base.WndProc(ref message);
-            if (message.Msg == DisplayChange && !closing) Location = Clamp(Location);
+            if (message.Msg == DisplayChange && !closing && frame != null) ApplyLayout();
+        }
+
+        private void ApplyLayout()
+        {
+            Size logical = board.PanelSize;
+            Size pixels = new Size((int)Math.Round(logical.Width * scale), (int)Math.Round(logical.Height * scale));
+            if (frame == null || frame.Size != pixels)
+            {
+                var old = frame;
+                frame = new Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb);
+                if (old != null) old.Dispose();
+            }
+            Point? saved = prefs.Mini ? prefs.MiniPosition ?? prefs.Position : prefs.Position;
+            var screen = saved.HasValue ? Screen.FromPoint(saved.Value) : Screen.PrimaryScreen;
+            Rectangle area = screen.WorkingArea;
+            Point position = saved ?? new Point(area.Right - pixels.Width - 20, area.Top + 56);
+            if (prefs.Mini && prefs.Anchor != MiniAnchor.Free)
+            {
+                int inset = (int)Math.Round(10 * scale);
+                int x = prefs.Anchor == MiniAnchor.Left ? area.Left + inset : area.Right - pixels.Width - inset;
+                position = new Point(x, area.Top + inset);
+            }
+            Bounds = new Rectangle(ClampToArea(position, pixels, area), pixels);
+            RefreshFrame();
+        }
+
+        private void ChangeView(bool mini, MiniAnchor? corner = null)
+        {
+            HideHint();
+            hoverMenu = hoverToggle = pressedToggle = false;
+            if (!prefs.Mini) prefs.Position = Location;
+            if (corner.HasValue)
+            {
+                prefs.Anchor = corner.Value;
+                prefs.MiniPosition = Location;
+            }
+            prefs.Mini = mini;
+            ApplyLayout();
+            if (!Visible) Show();
+            RefreshFrame();
+            Save();
         }
 
         private Point Clamp(Point location)
         {
-            Rectangle area = Screen.FromRectangle(new Rectangle(location, Size)).WorkingArea;
-            return new Point(Math.Max(area.Left, Math.Min(location.X, area.Right - Width)),
-                             Math.Max(area.Top, Math.Min(location.Y, area.Bottom - Height)));
+            return ClampToArea(location, Size, Screen.FromRectangle(new Rectangle(location, Size)).WorkingArea);
+        }
+
+        private static Point ClampToArea(Point location, Size size, Rectangle area)
+        {
+            return new Point(Math.Max(area.Left, Math.Min(location.X, area.Right - size.Width)),
+                             Math.Max(area.Top, Math.Min(location.Y, area.Bottom - size.Height)));
         }
 
         private void Reveal()
@@ -200,6 +242,16 @@ namespace MiniMonitor
         {
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
+            var mini = new ToolStripMenuItem("Мини-вид");
+            mini.Click += delegate { ChangeView(!prefs.Mini); };
+            var corners = new ToolStripMenuItem("Угол мини-окна");
+            var left = new ToolStripMenuItem("Слева вверху", null, delegate { ChangeView(true, MiniAnchor.Left); });
+            var right = new ToolStripMenuItem("Справа вверху", null, delegate { ChangeView(true, MiniAnchor.Right); });
+            corners.DropDownItems.Add(left);
+            corners.DropDownItems.Add(right);
+            menu.Items.Add(mini);
+            menu.Items.Add(corners);
+            menu.Items.Add(new ToolStripSeparator());
             var configure = menu.Items.Add("Цвета и пороги…", null, delegate { Configure(); });
             var connect = menu.Items.Add("Подключить CPU", null, delegate
             {
@@ -220,6 +272,9 @@ namespace MiniMonitor
             {
                 args.Cancel = settings != null;
                 HideHint();
+                mini.Checked = prefs.Mini;
+                left.Checked = prefs.Mini && prefs.Anchor == MiniAnchor.Left;
+                right.Checked = prefs.Mini && prefs.Anchor == MiniAnchor.Right;
                 configure.Enabled = !args.Cancel;
                 connect.Visible = !board.HasCpu;
                 connect.Enabled = !cpu.Pending;
@@ -248,7 +303,8 @@ namespace MiniMonitor
 
         private void Save()
         {
-            prefs.Position = Location;
+            if (prefs.Mini) prefs.MiniPosition = Location;
+            else prefs.Position = Location;
             if (!prefs.Save()) tray.ShowBalloonTip(3000, "Пульс", "Не удалось сохранить настройки.", ToolTipIcon.Warning);
         }
 
@@ -307,7 +363,7 @@ namespace MiniMonitor
         private void RefreshFrame()
         {
             if (!Visible || closing) return;
-            using (var g = Graphics.FromImage(frame)) board.Draw(g, scale, hovering);
+            using (var g = Graphics.FromImage(frame)) board.Draw(g, scale, hoverMenu, hoverToggle);
             if (perPixel && LayeredPanel.Present(Handle, frame)) return;
             if (perPixel)
             {
@@ -323,10 +379,13 @@ namespace MiniMonitor
             if (frame != null) args.Graphics.DrawImageUnscaled(frame, 0, 0);
         }
 
-        private bool InMenu(Point p)
+        private Point Logical(Point p)
         {
-            return Dashboard.Menu.Contains((int)(p.X / scale), (int)(p.Y / scale));
+            return new Point((int)(p.X / scale), (int)(p.Y / scale));
         }
+
+        private bool InMenu(Point p) { return !prefs.Mini && Dashboard.Menu.Contains(Logical(p)); }
+        private bool InToggle(Point p) { return (prefs.Mini ? Dashboard.Expand : Dashboard.Toggle).Contains(Logical(p)); }
 
         private void HideHint()
         {
@@ -339,14 +398,16 @@ namespace MiniMonitor
         {
             if (hintRow < 0 || hintRow > 2 || passThrough || dragging || !Visible ||
                 menu.Visible || settings != null || !Bounds.Contains(Cursor.Position)) return;
-            hint.ShowFor(this, hintRow, scale, board.Hint(hintRow), prefs.Colors[hintRow]);
+            hint.ShowFor(this, hintRow, scale, board.Hint(hintRow), prefs.Colors[hintRow], prefs.Mini);
         }
 
         protected override void OnMouseDown(MouseEventArgs args)
         {
             base.OnMouseDown(args);
             HideHint();
-            if (args.Button != MouseButtons.Left || InMenu(args.Location)) return;
+            pressedToggle = args.Button == MouseButtons.Left && InToggle(args.Location);
+            if (args.Button != MouseButtons.Left || pressedToggle || InMenu(args.Location)) return;
+            dragStart = Location;
             offset = args.Location;
             dragging = Capture = true;
         }
@@ -360,10 +421,16 @@ namespace MiniMonitor
                 Location = new Point(pointer.X - offset.X, pointer.Y - offset.Y);
                 return;
             }
-            bool inside = InMenu(args.Location);
-            if (hovering != inside) { hovering = inside; RefreshFrame(); }
-            Cursor = inside ? Cursors.Hand : Cursors.SizeAll;
-            int row = (int)Math.Floor((args.Y / scale - Dashboard.Header) / Dashboard.RowHeight);
+            bool overMenu = InMenu(args.Location);
+            bool overToggle = InToggle(args.Location);
+            if (hoverMenu != overMenu || hoverToggle != overToggle)
+            {
+                hoverMenu = overMenu;
+                hoverToggle = overToggle;
+                RefreshFrame();
+            }
+            Cursor = overMenu || overToggle ? Cursors.Hand : Cursors.SizeAll;
+            int row = board.SensorAt(Logical(args.Location));
             if (row != hintRow)
             {
                 bool active = hint.Visible;
@@ -378,7 +445,7 @@ namespace MiniMonitor
         {
             base.OnMouseLeave(args);
             HideHint();
-            if (hovering) { hovering = false; RefreshFrame(); }
+            if (hoverMenu || hoverToggle) { hoverMenu = hoverToggle = false; RefreshFrame(); }
         }
 
         protected override void OnMouseCaptureChanged(EventArgs args)
@@ -388,13 +455,23 @@ namespace MiniMonitor
             {
                 dragging = false;
                 Location = Clamp(Location);
-                if (!closing) Save();
+                if (!closing && Location != dragStart)
+                {
+                    if (prefs.Mini) prefs.Anchor = MiniAnchor.Free;
+                    Save();
+                }
             }
         }
 
         protected override void OnMouseUp(MouseEventArgs args)
         {
             base.OnMouseUp(args);
+            if (pressedToggle && args.Button == MouseButtons.Left)
+            {
+                pressedToggle = false;
+                if (InToggle(args.Location)) ChangeView(!prefs.Mini);
+                return;
+            }
             if (dragging)
             {
                 Capture = false;
